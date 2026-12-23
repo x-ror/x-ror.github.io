@@ -1,0 +1,41 @@
+# The page on our own server, https://x-ror.win. The environment `hetzner` was filled by
+# deploy/setup.sh of netstorm-web, where the address is set up too (docs/deploy.md there).
+# GitHub Pages serves the same files at https://x-ror.github.io as before.
+name: Deploy
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: deploy
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: hetzner
+      url: https://x-ror.win
+    steps:
+      - uses: actions/checkout@v4
+      - name: Upload
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+        run: |
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy)
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          export RSYNC_RSH="ssh -i $HOME/.ssh/deploy -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes"
+          # The key opens ~/x-ror-site/www alone: `/` is that folder.
+          rsync -rpc --chmod=D755,F644 --delay-updates --delete-delay --exclude '.git*' ./ "$DEPLOY_HOST:/"
+      - name: Check the site
+        run: |
+          for _ in $(seq 12); do
+            curl -sf --max-time 10 https://x-ror.win/ | cmp -s - index.html && exit 0
+            sleep 5
+          done
+          echo "::error::https://x-ror.win does not serve this page"
+          exit 1
